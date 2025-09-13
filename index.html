@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modern Todo App</title>
+    <!-- Tailwind CSS from CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts - Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .container {
+            max-width: 600px;
+            margin: 2rem auto;
+            padding: 1.5rem;
+        }
+        .shadow-md {
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+        .todo-item {
+            transition: all 0.2s ease-in-out;
+        }
+        .todo-item.completed {
+            opacity: 0.6;
+            text-decoration: line-through;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+    <div class="container bg-white rounded-2xl shadow-md p-6">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">Todo App</h1>
+        <div class="bg-gray-50 rounded-lg p-4 mb-4 text-sm text-gray-600">
+            <p>Your tasks are saved in real-time. This app is using Firestore for persistence.</p>
+            <p class="mt-1">
+                Your User ID: <span id="userIdDisplay" class="font-mono text-gray-900 break-all">...</span>
+            </p>
+        </div>
+
+        <!-- Add Todo Input -->
+        <div class="flex space-x-2 mb-6">
+            <input type="text" id="todoInput" placeholder="Add a new task..." class="flex-grow p-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors">
+            <button id="addTodoBtn" class="bg-blue-600 text-white rounded-xl px-6 py-3 font-semibold shadow-lg hover:bg-blue-700 transition-colors">Add</button>
+        </div>
+
+        <!-- Todo List -->
+        <div id="todoList" class="space-y-3">
+            <!-- Loading state -->
+            <div id="loadingMessage" class="text-center text-gray-500 p-4">Loading tasks...</div>
+            <!-- Empty state -->
+            <div id="emptyMessage" class="hidden text-center text-gray-400 p-4">No tasks yet. Add one above!</div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        // Using Firebase SDK version 12.2.1
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, setLogLevel } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+
+        // Firebase-specific global variables. This is for the hosted environment.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // --- IMPORTANT: REPLACE THE FOLLOWING WITH YOUR OWN FIREBASE CONFIGURATION ---
+        // To get your config:
+        // 1. Go to the Firebase console and create a new project.
+        // 2. Add a web app to your project.
+        // 3. The console will give you a JavaScript object with your firebaseConfig.
+        // 4. Copy and paste that object here.
+        // 5. In Firebase console, go to "Authentication" and enable the "Anonymous" sign-in provider.
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            apiKey: "AIzaSyC3cDcQfvPuz9cH8zE3qAGjGhCxQl1UXr4",
+            authDomain: "boongle-ai-v2-demo.firebaseapp.com",
+            projectId: "boongle-ai-v2-demo",
+            storageBucket: "boongle-ai-v2-demo.firebasestorage.app",
+            messagingSenderId: "587102619042",
+            appId: "1:587102619042:web:6eecab137cac41d1b19efb",
+            measurementId: "G-PVCHTPGLLQ"
+        };
+        // -------------------------------------------------------------------------
+        
+        // Log Firebase events for debugging
+        setLogLevel('debug');
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // DOM Elements
+        const todoInput = document.getElementById('todoInput');
+        const addTodoBtn = document.getElementById('addTodoBtn');
+        const todoList = document.getElementById('todoList');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const loadingMessage = document.getElementById('loadingMessage');
+        const emptyMessage = document.getElementById('emptyMessage');
+
+        let userId = null;
+
+        // Authentication and Data Listener
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                userIdDisplay.textContent = userId;
+                loadingMessage.classList.add('hidden');
+                
+                // For a local file, we need to create a simple collection path since there's no hosted app ID.
+                const todosCollectionPath = `/artifacts/${appId}/users/${userId}/todos`;
+                const todosCollection = collection(db, todosCollectionPath);
+                
+                // Set up real-time listener for todos
+                onSnapshot(todosCollection, (snapshot) => {
+                    todoList.innerHTML = '';
+                    if (snapshot.empty) {
+                        emptyMessage.classList.remove('hidden');
+                    } else {
+                        emptyMessage.classList.add('hidden');
+                        snapshot.forEach((doc) => {
+                            const data = doc.data();
+                            createTodoElement(doc.id, data.text, data.completed);
+                        });
+                    }
+                }, (error) => {
+                    console.error("Error fetching todos:", error);
+                    todoList.innerHTML = `<div class="text-red-500 text-center">Error loading tasks. Please check the console.</div>`;
+                });
+
+            } else {
+                console.log("No user signed in. Attempting to sign in anonymously.");
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (error) {
+                    console.error("Error during authentication:", error);
+                    let errorMessage = "Authentication failed. Please try again.";
+
+                    // Check for the specific error code indicating anonymous auth is not enabled
+                    if (error.code === 'auth/operation-not-allowed') {
+                        errorMessage = "Authentication failed. Please enable 'Anonymous' sign-in in your Firebase project's Authentication settings.";
+                    }
+
+                    userIdDisplay.textContent = "Auth Error";
+                    loadingMessage.classList.add('hidden');
+                    todoList.innerHTML = `<div class="text-red-500 text-center">${errorMessage}</div>`;
+                }
+            }
+        });
+
+        // Function to create and append a todo item to the list
+        function createTodoElement(id, text, completed) {
+            const li = document.createElement('li');
+            li.setAttribute('data-id', id);
+            li.className = `todo-item flex items-center justify-between p-4 bg-gray-50 rounded-xl shadow-sm ${completed ? 'completed' : ''}`;
+
+            const content = `
+                <div class="flex items-center flex-1 min-w-0">
+                    <input type="checkbox" ${completed ? 'checked' : ''} class="toggle-complete h-5 w-5 text-blue-600 rounded-full focus:ring-blue-500 border-gray-300 cursor-pointer">
+                    <span class="ml-4 text-gray-800 break-words flex-1 min-w-0">${text}</span>
+                </div>
+                <button class="delete-btn text-gray-400 hover:text-red-500 transition-colors ml-4">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm6 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd" />
+                    </svg>
+                </button>
+            `;
+            li.innerHTML = content;
+            todoList.appendChild(li);
+
+            // Add event listeners to the new elements
+            const toggleCheckbox = li.querySelector('.toggle-complete');
+            toggleCheckbox.addEventListener('click', () => toggleTodo(id, !completed));
+
+            const deleteButton = li.querySelector('.delete-btn');
+            deleteButton.addEventListener('click', () => deleteTodo(id));
+        }
+
+        // Add a new todo to Firestore
+        async function addTodo() {
+            const text = todoInput.value.trim();
+            if (text === "") {
+                return;
+            }
+
+            try {
+                const todosCollection = collection(db, `/artifacts/${appId}/users/${userId}/todos`);
+                await addDoc(todosCollection, {
+                    text: text,
+                    completed: false,
+                    createdAt: new Date()
+                });
+                todoInput.value = '';
+            } catch (e) {
+                console.error("Error adding document: ", e);
+            }
+        }
+
+        // Toggle the completed status of a todo
+        async function toggleTodo(id, completed) {
+            try {
+                const todoDocRef = doc(db, `/artifacts/${appId}/users/${userId}/todos/${id}`);
+                await updateDoc(todoDocRef, {
+                    completed: completed
+                });
+            } catch (e) {
+                console.error("Error updating document: ", e);
+            }
+        }
+
+        // Delete a todo from Firestore
+        async function deleteTodo(id) {
+            try {
+                const todoDocRef = doc(db, `/artifacts/${appId}/users/${userId}/todos/${id}`);
+                await deleteDoc(todoDocRef);
+            } catch (e) {
+                console.error("Error deleting document: ", e);
+            }
+        }
+
+        // Event Listeners for the input field
+        addTodoBtn.addEventListener('click', addTodo);
+        todoInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                addTodo();
+            }
+        });
+    </script>
+</body>
+</html>
